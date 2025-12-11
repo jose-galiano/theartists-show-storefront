@@ -1,6 +1,15 @@
-import { eq } from "drizzle-orm";
+import { eq, desc, and } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { 
+  InsertUser, 
+  users, 
+  storeSettings, 
+  InsertStoreSettings,
+  browsingHistory,
+  InsertBrowsingHistory,
+  cartItems,
+  InsertCartItem
+} from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +98,104 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+// Store Settings helpers
+export async function getStoreSettings() {
+  const db = await getDb();
+  if (!db) return null;
+
+  const result = await db.select().from(storeSettings).limit(1);
+  return result.length > 0 ? result[0] : null;
+}
+
+export async function upsertStoreSettings(settings: Partial<InsertStoreSettings>) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const existing = await getStoreSettings();
+  
+  if (existing) {
+    await db.update(storeSettings)
+      .set(settings)
+      .where(eq(storeSettings.id, existing.id));
+    return { ...existing, ...settings };
+  } else {
+    await db.insert(storeSettings).values(settings as InsertStoreSettings);
+    return settings;
+  }
+}
+
+// Browsing History helpers
+export async function addBrowsingHistory(history: InsertBrowsingHistory) {
+  const db = await getDb();
+  if (!db) return;
+
+  await db.insert(browsingHistory).values(history);
+}
+
+export async function getBrowsingHistoryBySession(sessionId: string, limit = 20) {
+  const db = await getDb();
+  if (!db) return [];
+
+  return db.select()
+    .from(browsingHistory)
+    .where(eq(browsingHistory.sessionId, sessionId))
+    .orderBy(desc(browsingHistory.viewedAt))
+    .limit(limit);
+}
+
+export async function getBrowsingHistoryByUser(userId: number, limit = 20) {
+  const db = await getDb();
+  if (!db) return [];
+
+  return db.select()
+    .from(browsingHistory)
+    .where(eq(browsingHistory.userId, userId))
+    .orderBy(desc(browsingHistory.viewedAt))
+    .limit(limit);
+}
+
+// Cart helpers
+export async function getCartItems(sessionId: string, userId?: number) {
+  const db = await getDb();
+  if (!db) return [];
+
+  const condition = userId 
+    ? eq(cartItems.userId, userId)
+    : eq(cartItems.sessionId, sessionId);
+
+  return db.select().from(cartItems).where(condition);
+}
+
+export async function addCartItem(item: InsertCartItem) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  await db.insert(cartItems).values(item);
+}
+
+export async function updateCartItemQuantity(id: number, quantity: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  await db.update(cartItems)
+    .set({ quantity })
+    .where(eq(cartItems.id, id));
+}
+
+export async function removeCartItem(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  await db.delete(cartItems).where(eq(cartItems.id, id));
+}
+
+export async function clearCart(sessionId: string, userId?: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  const condition = userId 
+    ? eq(cartItems.userId, userId)
+    : eq(cartItems.sessionId, sessionId);
+
+  await db.delete(cartItems).where(condition);
+}
